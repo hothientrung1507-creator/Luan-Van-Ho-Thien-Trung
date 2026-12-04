@@ -35,19 +35,23 @@ class ScheLocProblem:
     lon: np.ndarray
     p: np.ndarray
     R: float = R_EARTH
-    v: float = V_SPEED
+    v: float | np.ndarray = V_SPEED
+    sigma: float | np.ndarray = 0.0
     fes: int = field(default=0, init=False)
 
     def __post_init__(self):
         self.n = len(self.p)
         self.dim = 2
         self.lower, self.upper = LO.copy(), HI.copy()
+        self.v = np.broadcast_to(np.asarray(self.v, dtype=float), (self.n,)).copy()
+        self.sigma = np.broadcast_to(np.asarray(self.sigma, dtype=float), (self.n,)).copy()
+        self.tau = self.R / self.v
         self.A = to_unit(np.column_stack([self.lat, self.lon]))
-        self.LB = float(self.p.sum())
+        self.LB = float(self.sigma.min() + self.p.sum())
 
     def raw_eval(self, X: np.ndarray) -> np.ndarray:
         U = to_unit(X)
-        r = (self.R / self.v) * np.arccos(np.clip(U @ self.A.T, -1.0, 1.0))
+        r = self.sigma[None, :] + self.tau[None, :] * np.arccos(np.clip(U @ self.A.T, -1.0, 1.0))
         idx = np.argsort(r, axis=1, kind="stable")
         rs = np.take_along_axis(r, idx, axis=1)
         tail = np.cumsum(self.p[idx][:, ::-1], axis=1)[:, ::-1]
@@ -60,13 +64,21 @@ def load_instance(path: str | Path) -> ScheLocProblem:
     path = Path(path)
     jobs = pd.read_excel(path, sheet_name="jobs")
     meta = pd.read_excel(path, sheet_name="meta").set_index("key")["value"]
+    v = jobs["v_kmh"].to_numpy(float) if "v_kmh" in jobs.columns else float(meta["v_kmh"])
+    if "sigma_hours" in jobs.columns:
+        sigma = jobs["sigma_hours"].to_numpy(float)
+    elif "a_i" in jobs.columns:
+        sigma = jobs["a_i"].to_numpy(float)
+    else:
+        sigma = 0.0
     return ScheLocProblem(
         name=path.stem,
         lat=np.radians(jobs["lat_deg"].to_numpy(float)),
         lon=np.radians(jobs["lon_deg"].to_numpy(float)),
         p=jobs["p_hours"].to_numpy(float),
         R=float(meta["R_km"]),
-        v=float(meta["v_kmh"]),
+        v=v,
+        sigma=sigma,
     )
 
 
